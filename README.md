@@ -11,7 +11,8 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 > 相对 Go 版 0.11.x，本次重写把版本直接推进到 **1.0.0**（第一个大版本）。
-> 仓库自带的 CI 工作流只做「测试 + 构建」，**不发包**：不推镜像、不发布 Release、不打 fpk。
+> 仓库自带两个工作流，都**不发包**（不推镜像、不发布 Release）：
+> `CI` 跑格式 / Clippy / 单测 / 前端冒烟 + 三平台构建；`Build fnOS FPK` 在 Ubuntu 上交叉编译并用 `fnpack` 打飞牛安装包，只上传工作流产物。
 
 ## 特性
 
@@ -36,9 +37,38 @@
 cargo run -- -data ./data
 # 打开 http://127.0.0.1:8081/ （本机管理入口，默认管理员）
 
-# 发布构建
-cargo build --release --locked
+# 本机发布构建
+make release            # 等价于 cargo build --release --locked
 ./target/release/planeduel -data ./data
+```
+
+### 飞牛 fnOS 安装包（FPK）
+
+和 Go 版一样，**在 GitHub Actions 上编译 FPK**：`.github/workflows/build-fpk.yml`（`Build fnOS FPK`）
+在 `ubuntu-latest` 上跑单测 → 交叉编译 `linux/amd64` + `linux/arm64`（musl 静态）→ 用官方 `fnpack` 打成两个 fpk：
+
+| 产物 | 适用机型 |
+| --- | --- |
+| `planeduel_x86_v1.0.0.fpk` | x86_64：AMD / Intel 机型（绝大多数飞牛设备） |
+| `planeduel_arm_v1.0.0.fpk` | ARM64：飞牛 ARM 机型 |
+
+- 触发：推 `main`、打 `v*` tag，或在 Actions 页面手动运行（可填版本号覆盖 manifest 里的版本）。
+- 产物：挂在本次运行页面的 **Artifacts** → `fnos-planeduel-v1.0.0.zip`（含两个 fpk 与同名 `.sha256`，保留 30 天）。
+- **不发包**：工作流里没有 Release / 镜像 / registry 发布步骤，`permissions: contents: read`；要装就在飞牛「App Center → 手动安装」里选对应架构的 fpk。
+- 装错架构会被应用中心拒绝，不影响已有数据；不确定架构就 SSH 上去 `uname -m`：`x86_64` 用 x86 包，`aarch64` 用 arm 包。
+
+本地要出同样的包（Linux / macOS，或带 make 的环境）：
+
+```bash
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+make pack            # = make build（交叉编译）+ 下载 fnpack + 打包 → dist/planeduel_{x86,arm}_v1.0.0.fpk
+```
+
+没有 Linux 执行环境时（例如 Windows 上交叉编译后），可以用同构的本地打包脚本 `tools/pack_fpk.py`
+对 `dist/build/planeduel-x86` 这类暂存目录打包（产物结构与 fnpack 1.2.3 的 `build` 一致）：
+
+```bash
+python tools/pack_fpk.py dist/build/planeduel-x86 -o dist/planeduel_x86_v1.0.0.fpk
 ```
 
 ### 命令行参数
@@ -135,7 +165,10 @@ make lint       # cargo clippy --all-targets -- -D warnings
 make fmt-check  # cargo fmt --all -- --check
 make ui-test    # 前端渲染冒烟（Node，无需任何 npm 依赖）
 make check      # 以上全部
-make build      # cargo build --release --locked
+make release    # 本机发布构建 cargo build --release --locked
+make build      # 交叉编译 linux x86_64 + aarch64（musl 静态）到 dist/pkg/planeduel/app/planeduel/
+make pack       # build + fnpack → dist/planeduel_{x86,arm}_v<版本>.fpk（+ .sha256）
+make all        # test + pack
 make run        # cargo run -- -data ./data
 ```
 
@@ -168,9 +201,11 @@ src/
     port.rs            独立端口管理器（热开关、占用顺延、失败回滚）
     web/               前端静态资源（原样复用 Go 版）
     tests/             应用层单测（含真实 HTTP / WS 客户端）
-tools/                 前端 DOM 冒烟脚本（node 内置模块，零依赖）
+tools/                 前端 DOM 冒烟脚本（node 内置模块，零依赖）、pack_fpk.py（本地同构 fpk 打包）
 deploy/                容器 compose / entrypoint / 说明
-.github/workflows/     CI：格式 + Clippy + 测试 + 前端冒烟 + 多平台构建（不发包）
+dist/pkg/planeduel/    fnOS 打包源（manifest、生命周期脚本 cmd/、config/、桌面入口 app/ui/、图标）
+.github/workflows/     ci.yml（格式 + Clippy + 测试 + 前端冒烟 + 多平台构建）
+                       build-fpk.yml（交叉编译 + fnpack 打 x86 / arm 两个 fpk，只上传工作流产物）
 ```
 
 ## 与 Go 版的对应关系
@@ -183,7 +218,8 @@ deploy/                容器 compose / entrypoint / 说明
 | `internal/app/web/*` | `src/app/web/*`（逐字节相同） |
 | `*_test.go` | `src/game/tests.rs`、`src/app/tests/*.rs` |
 | 仅标准库 | `axum` + `tokio` + `serde_json` + `rand` + `base64` + `chrono`（无 TLS、无 WebSocket 框架） |
-| 发布 workflow（镜像 / Release / fpk） | 已移除；CI 只跑测试与构建，不发包 |
+| `dist/pkg/`、`.github/workflows/build-fpk.yml` | 保留 fnOS 打包源与「Actions 上打 fpk」工作流（产物只作 Artifact 上传） |
+| 发布 workflow（镜像 / Release） | 已移除；工作流只跑测试、构建与打 fpk 产物，不发布 |
 
 错误文案、JSON 字段、WS 帧类型、HTTP 状态码与 Cookie 名均与 Go 版保持一致，前端与旧客户端无需改动即可对接。
 

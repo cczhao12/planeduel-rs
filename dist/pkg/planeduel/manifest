@@ -1,0 +1,16 @@
+appname               = planeduel
+version               = 1.0.0
+display_name          = 纸上打飞机
+desc                  = <h3>纸上打飞机 · 联机版</h3><p>10×10 方格、三架 1513 飞机、打中机头即击落 —— 小时候课间在纸上玩的那个游戏，搬到了飞牛上。</p><p><b>核心特性：</b><br/>★ 服务端权威裁判，未命中的布阵永不下发给对手<br/>★ 邀请对局 / 房间码加入 / 满员自动旁观 / 结束后再来一局<br/>★ 断线 2 分钟内重连接管座位，超时判负<br/>★ 可选规则：交替出手或打中连击、死机残格骗人、每回合 3 或 5 分钟<br/>★ 统一网关入口（固定「管理员」）+ 可选独立端口（游客自动昵称）<br/>★ 结束后自动亮出对方布阵；敌情图可划线推演（三色、撤销、清除）<br/>★ 适配 PC / 平板 / 手机，无第三方前端依赖</p>
+platform              = x86
+source                = thirdparty
+maintainer            = cczhao12
+maintainer_url        = https://github.com/cczhao12/planeduel-rs
+distributor           = cczhao12
+distributor_url       = https://github.com/cczhao12/planeduel-rs
+os_min_version        = 1.1.3100
+desktop_uidir         = ui
+desktop_applaunchname = planeduel.Application
+checkport             = false
+ctl_stop              = true
+changelog             = 1.0.0:Rust 全量重写后端（规则引擎 / 房间 Hub / WebSocket / 长轮询 / 会话 / 独立端口 / HTTP 服务），前端原样复用，对局协议与 Go 版 0.11.45 完全对齐；版本进入 1.0.0 第一个大版本；飞牛 FPK 改由 GitHub Actions 交叉编译 + fnpack 打包（只上传工作流产物，不发 Release）

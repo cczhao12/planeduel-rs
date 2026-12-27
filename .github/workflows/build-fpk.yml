@@ -1,0 +1,151 @@
+name: Build fnOS FPK
+
+# 在 GitHub Actions 上交叉编译并打包飞牛 fnOS 安装包（x86 与 arm 各一个）：
+#   推 main / 打 v* tag / 手动运行都会跑：单测 → 交叉编译（linux musl 静态）→ fnpack → 上传工作流产物。
+# 只构建、不上架：不发布 Release、不推送镜像、不改仓库内容（permissions 只读）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（留空则用 manifest 里的版本，例如 1.0.0）"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fnos-fpk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 确认 Rust 工具链组件
+        run: |
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+
+      - name: 缓存 Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-fpk-test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-fpk-test-
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: 静态检查
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: 单元测试
+        run: cargo test --all-targets --locked
+
+      - name: 前端渲染冒烟
+        run: make ui-test
+
+  pack:
+    name: 打包 fpk（x86 + arm）
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 交叉编译目标（musl 静态）
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          rustup target list --installed
+
+      - name: 缓存 Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-fpk-pack-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-fpk-pack-
+
+      # 版本号规则：
+      #   手动填了版本   → 用填的
+      #   tag v1.2.3    → 1.2.3
+      #   推 main       → 用 manifest 里的版本（当前 1.0.0）
+      - name: 确定版本号
+        id: ver
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          MANIFEST=dist/pkg/planeduel/manifest
+          BASE="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' "$MANIFEST" | tr -d ' ')"
+          V="${INPUT_VERSION}"
+
+          if [ -z "${V}" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "${V}" ]; then
+            V="${BASE}"
+          fi
+
+          if [[ ! "${V}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::版本号必须是 x.y.z 三段数字，当前为 ${V}"
+            exit 1
+          fi
+          sed -i "s/^version[[:space:]]*=.*/version               = ${V}/" "$MANIFEST"
+          echo "version=${V}" >>"${GITHUB_OUTPUT}"
+          echo ">> fpk 版本 ${V}（manifest 原值 ${BASE}）"
+          grep '^version' "$MANIFEST"
+
+      - name: 行尾归一（保证 cmd 脚本在 Linux 下可执行）
+        shell: bash
+        run: |
+          set -euo pipefail
+          find dist/pkg/planeduel/cmd dist/pkg/planeduel/config -type f -exec sed -i 's/\r$//' {} +
+          sed -i 's/\r$//' dist/pkg/planeduel/manifest dist/pkg/planeduel/app/ui/config
+          chmod +x dist/pkg/planeduel/cmd/*
+
+      - name: 交叉编译 + fnpack 打包
+        run: make pack
+
+      - name: 上传安装包（工作流产物，不发 Release）
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnos-planeduel-v${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.fpk
+            dist/*.sha256
+          retention-days: 30
+
+      - name: 构建摘要
+        shell: bash
+        run: |
+          {
+            echo "### 纸上打飞机（Rust）v${{ steps.ver.outputs.version }}"
+            echo
+            echo '```'
+            ls -lh dist/*.fpk dist/*.sha256
+            echo '```'
+            echo
+            cat dist/*.sha256
+            echo
+            echo "> 仅上传工作流产物，不发布 Release / 镜像 / fpk 发包。"
+          } >>"${GITHUB_STEP_SUMMARY}"

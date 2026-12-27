@@ -1,27 +1,64 @@
 # 纸上打飞机 · 联机版（Rust 重写）
 #
-#   make test       跑全部单测（规则引擎 / 房间 / 重连 / 观战 / 长轮询 / WebSocket）
-#   make lint       clippy（-D warnings）
-#   make fmt-check  格式检查
-#   make ui-test    前端渲染冒烟（需要 node，无需 npm 依赖）
-#   make check      fmt-check + lint + test + ui-test
-#   make build      发布构建（target/release/planeduel）
-#   make run        本地运行（数据目录 ./data）
-#   make docker     本地构建容器镜像（需要 docker）
-#   make clean      清理构建产物
+#   make check       fmt-check + lint + test + ui-test
+#   make test        跑全部单测（规则引擎 / 房间 / 重连 / 观战 / 长轮询 / WebSocket）
+#   make lint        clippy（-D warnings）
+#   make ui-test     前端渲染冒烟（需要 node，无需 npm 依赖）
+#   make release     本机发布构建（target/release/planeduel）
+#   make build       交叉编译 linux x86_64 + aarch64（musl 静态）到打包目录
+#   make pack        打包 fnOS 安装包（x86 与 arm 各一个，自动下载 fnpack）
+#   make all         test + pack
+#   make run         本地运行（数据目录 ./data）
+#   make docker      本地构建容器镜像（需要 docker）
+#   make clean       清理构建产物
+#
+# 交叉编译需要 rustup 目标：x86_64-unknown-linux-musl、aarch64-unknown-linux-musl
+# （rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl）。
+# fnOS 的 manifest 里 platform 只能填单值（x86 / arm / all），所以双架构出两个包。
 
 APP        := planeduel
+PKGDIR     := dist/pkg/$(APP)
+MANIFEST   := $(PKGDIR)/manifest
+PKG_VERSION := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*//p' $(MANIFEST) | tr -d ' ')
 VERSION    := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+BINDIR     := $(PKGDIR)/app/$(APP)
 WEB        := src/app/web/app.js
 
-.PHONY: help build test fmt fmt-check lint ui-test check run docker clean
+TARGET_X86 ?= x86_64-unknown-linux-musl
+TARGET_ARM ?= aarch64-unknown-linux-musl
+
+FNPACK_VER ?= 1.2.3
+FNPACK     ?= $(CURDIR)/fnpack
+FNPACK_URL ?= https://static2.fnnas.com/fnpack/fnpack-$(FNPACK_VER)-linux-amd64
+
+# cargo target:二进制后缀:fnOS platform
+ARCHS      := $(TARGET_X86):x86_64:x86 $(TARGET_ARM):aarch64:arm
+
+.PHONY: help release build build-amd64 build-arm64 test fmt fmt-check lint ui-test check run pack fnpack docker clean all
 
 help: ## 显示可用命令
-	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## 发布构建
+release: ## 本机发布构建
 	cargo build --release --locked
 	@echo ">> $(APP) v$(VERSION) -> target/release/$(APP)"
+
+build-amd64: ## 交叉编译 linux/amd64（musl 静态）
+	@mkdir -p $(BINDIR)
+	cargo build --release --locked --target $(TARGET_X86)
+	@cp target/$(TARGET_X86)/release/$(APP) $(BINDIR)/$(APP)-server-x86_64
+	@chmod +x $(BINDIR)/$(APP)-server-x86_64
+	@ls -lh $(BINDIR)/$(APP)-server-x86_64
+
+build-arm64: ## 交叉编译 linux/arm64（musl 静态）
+	@mkdir -p $(BINDIR)
+	cargo build --release --locked --target $(TARGET_ARM)
+	@cp target/$(TARGET_ARM)/release/$(APP) $(BINDIR)/$(APP)-server-aarch64
+	@chmod +x $(BINDIR)/$(APP)-server-aarch64
+	@ls -lh $(BINDIR)/$(APP)-server-aarch64
+
+build: build-amd64 build-arm64 ## 交叉编译 x86_64 + aarch64 到打包目录
+	@ls -lh $(BINDIR)/$(APP)-server-*
 
 test: ## 跑全部单测
 	cargo test --all-targets --locked
@@ -48,9 +85,46 @@ check: fmt-check lint test ui-test ## 全套检查（不含构建）
 run: ## 本地运行（本机管理入口 http://127.0.0.1:8081）
 	cargo run -- -data ./data
 
+fnpack: ## 下载 fnpack 打包工具
+	@if [ -x "$(FNPACK)" ]; then \
+		echo ">> fnpack 已就绪: $(FNPACK)"; \
+	else \
+		echo ">> 下载 fnpack $(FNPACK_VER)"; \
+		curl -fSL --retry 3 -o "$(FNPACK)" "$(FNPACK_URL)"; \
+		chmod +x "$(FNPACK)"; \
+	fi
+
+pack: build fnpack ## 打包成两个 fnOS 安装包（x86 / arm 各一个）
+	@set -e; \
+	mkdir -p dist/build; \
+	for pair in $(ARCHS); do \
+		_target=$${pair%%:*}; _rest=$${pair#*:}; _suffix=$${_rest%%:*}; _plat=$${_rest##*:}; \
+		_stage=dist/build/$(APP)-$$_plat; \
+		echo ">> 打包 $$_plat（$${_target}，二进制 $(APP)-server-$$_suffix）"; \
+		rm -rf "$$_stage"; \
+		cp -R $(PKGDIR) "$$_stage"; \
+		rm -f "$$_stage"/*.fpk "$$_stage"/app/$(APP)/$(APP)-server-*; \
+		cp $(BINDIR)/$(APP)-server-$$_suffix "$$_stage"/app/$(APP)/; \
+		sed -i "s/^platform[[:space:]]*=.*/platform              = $$_plat/" "$$_stage"/manifest; \
+		chmod +x "$$_stage"/cmd/* "$$_stage"/app/$(APP)/$(APP)-server-$$_suffix; \
+		( cd "$$_stage" && "$(FNPACK)" build ); \
+		_out=dist/$(APP)_$${_plat}_v$(PKG_VERSION).fpk; \
+		mv "$$_stage"/*.fpk "$$_out"; \
+		( cd dist && (sha256sum "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || \
+			shasum -a 256 "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || true) ); \
+	done
+	@ls -lh dist/*.fpk dist/*.sha256
+	@# 兜底：两个包缺一个就失败，别静默出一个
+	@set -e; for _p in x86 arm; do _f="dist/$(APP)_$${_p}_v$(PKG_VERSION).fpk"; \
+		if [ ! -f "$$_f" ]; then echo "ERROR: 缺少安装包 $$_f" >&2; exit 1; fi; \
+	done; echo ">> 两个架构的安装包都齐了（v$(PKG_VERSION)）"
+	@echo ">> x86 包给 AMD / Intel 机型，arm 包给 ARM64 机型"
+
+all: test pack ## 测试 + 打包
+
 docker: ## 本地构建容器镜像
 	docker build -t $(APP)-rs:$(VERSION) .
 
 clean: ## 清理构建产物与本地数据
 	cargo clean
-	rm -rf data
+	rm -rf dist/build dist/*.fpk dist/*.sha256 dist/pkg/$(APP)/app/$(APP)/$(APP)-server-* $(FNPACK) data

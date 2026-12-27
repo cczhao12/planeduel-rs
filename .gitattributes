@@ -12,6 +12,11 @@
 Dockerfile text eol=lf
 Makefile text eol=lf
 deploy/entrypoint.sh text eol=lf
+dist/pkg/planeduel/manifest text eol=lf
+dist/pkg/planeduel/cmd/* text eol=lf
+dist/pkg/planeduel/config/* text eol=lf
+dist/pkg/planeduel/app/ui/config text eol=lf
+dist/pkg/planeduel/wizard/* text eol=lf
 
 # 二进制
 *.png binary
