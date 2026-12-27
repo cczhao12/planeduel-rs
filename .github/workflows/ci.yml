@@ -1,0 +1,96 @@
+name: CI
+
+# 只做「测试 + 构建」，不发包：
+#   * 不发布 GitHub Release / 不推送容器镜像 / 不打 fpk；
+#   * permissions 只读，工作流里没有任何写仓库或写 registry 的步骤。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: 测试（fmt + clippy + cargo test + 前端冒烟）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 确认 Rust 工具链组件
+        run: |
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+
+      - name: 缓存 Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-test-
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（-D warnings）
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: 单元测试
+        run: cargo test --all-targets --locked
+
+      - name: 前端渲染冒烟（Node，零依赖）
+        run: |
+          node tools/ui_smoke.js src/app/web/app.js
+          node tools/placing_domtest.js src/app/web/app.js
+          node tools/ink_domtest.js src/app/web/app.js
+          node tools/offline_domtest.js src/app/web/app.js
+          node tools/chat_domtest.js src/app/web/app.js
+          node tools/nick_domtest.js src/app/web/app.js
+
+      - name: 版本
+        run: grep -m1 '^version' Cargo.toml
+
+  build:
+    name: 构建（${{ matrix.os }}）
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 缓存 Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-build-
+
+      - name: cargo build --release
+        run: cargo build --release --locked
+
+      - name: 记录产物（仅日志，不发布）
+        shell: bash
+        run: ls -lh target/release/planeduel* || true

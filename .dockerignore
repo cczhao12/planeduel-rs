@@ -1,0 +1,9 @@
+# 保持镜像上下文精简（依赖由 cargo 在构建阶段拉取）
+.git
+.github
+target
+data
+*.log
+*.out.txt
+*.err.txt
+docs/

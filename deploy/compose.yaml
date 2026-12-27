@@ -1,0 +1,50 @@
+name: planeduel
+
+# 本地 Compose 模板（在仓库 deploy/ 目录或复制到别处执行均可）。
+#   docker compose up -d --build
+#
+# 可用环境变量（或写进同目录 .env）：
+#   PLANEDUEL_BIND=0.0.0.0
+#   PLANEDUEL_PORT=28082
+#   PUID=1000
+#   PGID=1000
+#   TZ=Asia/Shanghai
+#
+# 安全提示：游戏端口可以对外；管理口 18088 **必须**只映射到 127.0.0.1，
+# 因为管理权限按入口判定：本机回环 = 管理员。
+
+services:
+  planeduel:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: planeduel-rs:1.0.0
+    container_name: planeduel
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PLANEDUEL_BIND:-0.0.0.0}:${PLANEDUEL_PORT:-28082}:28082"
+      - "127.0.0.1:18088:18088"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # 容器里没有飞牛网关，默认把独立端口打开
+      PD_PUBLIC_PORT: ${PLANEDUEL_PORT:-28082}
+      PD_PUBLIC_PORT_ENABLED: "1"
+    volumes:
+      - planeduel-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  planeduel-data:

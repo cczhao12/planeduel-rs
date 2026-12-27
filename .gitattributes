@@ -1,0 +1,19 @@
+# 统一 LF 存储（Windows 里也不会把 shell 脚本 / 前端资源写成 CRLF）
+* text=auto eol=lf
+
+*.rs text eol=lf
+*.toml text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+Makefile text eol=lf
+deploy/entrypoint.sh text eol=lf
+
+# 二进制
+*.png binary
+*.PNG binary
+*.jpg binary
