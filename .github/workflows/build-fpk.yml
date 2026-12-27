@@ -124,7 +124,24 @@ jobs:
           chmod +x dist/pkg/planeduel/cmd/*
 
       - name: 交叉编译 + fnpack 打包
-        run: make pack
+        shell: bash
+        run: |
+          set +e
+          make pack > /tmp/pack.log 2>&1
+          rc=$?
+          cat /tmp/pack.log
+          if [ "$rc" -ne 0 ]; then
+            # 没登录态看不到 Actions 原始日志：把失败原因写进注解（checks annotations），方便排查
+            {
+              echo "make pack 失败（exit $rc）"
+              echo "fnpack: $(ls -la fnpack 2>&1 | head -n 1)"
+              echo "dist/pkg/planeduel/app/planeduel: $(ls -la dist/pkg/planeduel/app/planeduel 2>&1 | tr '\n' ' ')"
+              tail -n 12 /tmp/pack.log
+            } | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$rc"
+          fi
 
       - name: 上传安装包（工作流产物，不发 Release）
         uses: actions/upload-artifact@v4
