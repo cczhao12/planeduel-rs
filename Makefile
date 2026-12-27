@@ -27,6 +27,12 @@ WEB        := src/app/web/app.js
 TARGET_X86 ?= x86_64-unknown-linux-musl
 TARGET_ARM ?= aarch64-unknown-linux-musl
 
+# 两个 musl 目标都用 rustc 自带的 rust-lld 链接（自包含 crt / libc，无需交叉 gcc）：
+#   * 在 Linux 上交叉编 aarch64 时系统 cc（x86_64 ld.bfd）不认 aarch64 选项，必须显式指定；
+#   * 在 Windows 上本机没有 cc，同样靠 rust-lld 才能产出 linux 二进制。
+LINKER_X86 ?= rust-lld
+LINKER_ARM ?= rust-lld
+
 FNPACK_VER ?= 1.2.3
 FNPACK     ?= $(CURDIR)/fnpack
 FNPACK_URL ?= https://static2.fnnas.com/fnpack/fnpack-$(FNPACK_VER)-linux-amd64
@@ -45,14 +51,16 @@ release: ## 本机发布构建
 
 build-amd64: ## 交叉编译 linux/amd64（musl 静态）
 	@mkdir -p $(BINDIR)
-	cargo build --release --locked --target $(TARGET_X86)
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_X86) \
+		cargo build --release --locked --target $(TARGET_X86)
 	@cp target/$(TARGET_X86)/release/$(APP) $(BINDIR)/$(APP)-server-x86_64
 	@chmod +x $(BINDIR)/$(APP)-server-x86_64
 	@ls -lh $(BINDIR)/$(APP)-server-x86_64
 
 build-arm64: ## 交叉编译 linux/arm64（musl 静态）
 	@mkdir -p $(BINDIR)
-	cargo build --release --locked --target $(TARGET_ARM)
+	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_ARM) \
+		cargo build --release --locked --target $(TARGET_ARM)
 	@cp target/$(TARGET_ARM)/release/$(APP) $(BINDIR)/$(APP)-server-aarch64
 	@chmod +x $(BINDIR)/$(APP)-server-aarch64
 	@ls -lh $(BINDIR)/$(APP)-server-aarch64
